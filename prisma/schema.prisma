@@ -1,0 +1,306 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+enum StatementStatus {
+  OPEN
+  CLOSED
+  PAID
+}
+
+enum TransactionKind {
+  PURCHASE
+  INSTALLMENT
+  PURCHASE_REFUND
+  FEE
+  INTEREST
+  ADJUSTMENT
+}
+
+enum CategoryType {
+  EXPENSE
+  INCOME
+  TRANSFER
+}
+
+enum PaymentMethod {
+  PIX
+  DEBIT_ACCOUNT
+  BANK_SLIP
+  CASH
+  OTHER
+}
+
+enum RecurrenceFrequency {
+  MONTHLY
+  WEEKLY
+}
+
+enum RecurrenceWeekendPolicy {
+  KEEP
+  NEXT_BUSINESS
+  PREVIOUS_BUSINESS
+}
+
+enum RecurrenceStatus {
+  PLANNED
+  COMPLETED
+  SKIPPED
+}
+
+enum GoalPeriod {
+  MONTHLY
+  ANNUAL
+  TARGET_DATE
+}
+
+enum GoalFundingStyle {
+  FULL
+  TOP_UP
+}
+
+model Card {
+  id                  String               @id @default(cuid())
+  name                String
+  issuer              String?
+  closeDay            Int
+  dueDay              Int
+  paymentDay          Int
+  creditLimitCents    Int?
+  statements          Statement[]
+  transactions        Transaction[]
+  installmentPlans    InstallmentPlan[]
+  payments            Payment[]
+  recurringRules      RecurringRule[]
+  recurringOccurrences RecurringOccurrence[]
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+
+  @@index([name])
+}
+
+model Statement {
+  id                 String          @id @default(cuid())
+  cardId             String
+  card               Card            @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  referenceYear      Int
+  referenceMonth     Int
+  closeDate          DateTime
+  dueDate            DateTime
+  plannedPaymentDate DateTime?
+  paidAt             DateTime?
+  status             StatementStatus @default(OPEN)
+  totalAmountCents   Int             @default(0)
+  minimumAmountCents Int?
+  notes              String?
+  transactions       Transaction[]
+  installments       Installment[]
+  payments           Payment[]
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
+
+  @@unique([cardId, referenceYear, referenceMonth], name: "card_cycle_unique")
+  @@index([cardId, status])
+}
+
+model Category {
+  id               String             @id @default(cuid())
+  name             String
+  type             CategoryType       @default(EXPENSE)
+  color            String?
+  transactions     Transaction[]
+  installmentPlans InstallmentPlan[]
+  recurringRules   RecurringRule[]
+  goals            CategoryGoal[]
+  watchlistLinks   WatchlistCategory[]
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+
+  @@unique([name, type])
+}
+
+model Transaction {
+  id                 String               @id @default(cuid())
+  cardId             String
+  card               Card                 @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  statementId        String?
+  statement          Statement?           @relation(fields: [statementId], references: [id], onDelete: SetNull)
+  categoryId         String?
+  category           Category?            @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  kind               TransactionKind      @default(PURCHASE)
+  description        String
+  merchant           String?
+  occurredAt         DateTime
+  postedAt           DateTime?
+  amountCents        Int
+  sourceFile         String?
+  externalId         String?
+  installmentId      String?              @unique
+  installment        Installment?         @relation(fields: [installmentId], references: [id], onDelete: SetNull)
+  recurringOccurrence RecurringOccurrence? @relation("OccurrenceTransaction")
+  note               String?
+  reviewedAt         DateTime?
+  attachments        TransactionAttachment[]
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+
+  @@index([cardId, occurredAt])
+  @@index([statementId])
+  @@index([categoryId])
+  @@index([reviewedAt])
+  @@unique([cardId, externalId], name: "card_external_unique")
+}
+
+model InstallmentPlan {
+  id                String        @id @default(cuid())
+  cardId            String
+  card              Card          @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  categoryId        String?
+  category          Category?     @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  description       String
+  merchant          String?
+  purchaseDate      DateTime
+  totalInstallments Int
+  totalAmountCents  Int
+  installments      Installment[]
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  @@index([cardId, purchaseDate])
+  @@index([categoryId])
+}
+
+model Installment {
+  id          String          @id @default(cuid())
+  planId      String
+  plan        InstallmentPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+  statementId String?
+  statement   Statement?      @relation(fields: [statementId], references: [id], onDelete: SetNull)
+  sequence    Int
+  amountCents Int
+  dueDate     DateTime
+  transaction Transaction?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  @@unique([planId, sequence], name: "plan_sequence_unique")
+  @@index([statementId, dueDate])
+}
+
+model Payment {
+  id          String        @id @default(cuid())
+  cardId      String
+  card        Card          @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  statementId String?
+  statement   Statement?    @relation(fields: [statementId], references: [id], onDelete: SetNull)
+  paidAt      DateTime
+  amountCents Int
+  method      PaymentMethod @default(PIX)
+  notes       String?
+  createdAt   DateTime      @default(now())
+
+  @@index([cardId, paidAt])
+  @@index([statementId])
+}
+
+model RecurringRule {
+  id                    String                  @id @default(cuid())
+  cardId                String
+  card                  Card                    @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  categoryId            String?
+  category              Category?               @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  description           String
+  merchant              String?
+  amountCents           Int
+  frequency             RecurrenceFrequency     @default(MONTHLY)
+  intervalCount         Int                     @default(1)
+  dayOfMonth            Int?
+  weekday               Int?
+  startDate             DateTime
+  endDate               DateTime?
+  weekendPolicy         RecurrenceWeekendPolicy @default(KEEP)
+  isActive              Boolean                 @default(true)
+  notes                 String?
+  occurrences           RecurringOccurrence[]
+  createdAt             DateTime                @default(now())
+  updatedAt             DateTime                @updatedAt
+
+  @@index([cardId, isActive])
+  @@index([categoryId])
+}
+
+model RecurringOccurrence {
+  id            String           @id @default(cuid())
+  ruleId        String
+  rule          RecurringRule    @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  cardId        String
+  card          Card             @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  dueDate       DateTime
+  amountCents   Int
+  status        RecurrenceStatus @default(PLANNED)
+  transactionId String?          @unique
+  transaction   Transaction?     @relation("OccurrenceTransaction", fields: [transactionId], references: [id], onDelete: SetNull)
+  completedAt   DateTime?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  @@unique([ruleId, dueDate], name: "rule_due_unique")
+  @@index([cardId, dueDate, status])
+}
+
+model CategoryGoal {
+  id          String          @id @default(cuid())
+  categoryId  String
+  category    Category        @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  name        String?
+  period      GoalPeriod      @default(MONTHLY)
+  fundingStyle GoalFundingStyle @default(FULL)
+  amountCents Int
+  startDate   DateTime?
+  targetDate  DateTime?
+  isActive    Boolean         @default(true)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  @@index([categoryId, isActive])
+}
+
+model Watchlist {
+  id               String              @id @default(cuid())
+  name             String
+  monthlyLimitCents Int
+  isActive         Boolean             @default(true)
+  categories       WatchlistCategory[]
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+
+  @@unique([name])
+}
+
+model WatchlistCategory {
+  watchlistId String
+  watchlist   Watchlist @relation(fields: [watchlistId], references: [id], onDelete: Cascade)
+  categoryId  String
+  category    Category  @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@id([watchlistId, categoryId])
+  @@index([categoryId])
+}
+
+model TransactionAttachment {
+  id            String      @id @default(cuid())
+  transactionId String
+  transaction   Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  label         String
+  filePath      String
+  createdAt     DateTime    @default(now())
+
+  @@index([transactionId, createdAt])
+}
